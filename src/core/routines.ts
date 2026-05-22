@@ -14,33 +14,37 @@ export interface RoutineStripState {
   routines: Routine[];
   selectedRoutineId: string;
   checkedCardIdsByRoutine: Record<string, string[]>;
+  checkedDate: string;
 }
 
 export const routineStripStateKey = "routineStripState";
 
+export const routinePresets: Routine[] = [
+  {
+    id: "morning",
+    name: "あさ",
+    cards: [
+      { id: "change", emoji: "👕", label: "きがえ" },
+      { id: "brush", emoji: "🪥", label: "はみがき" },
+      { id: "bag", emoji: "🎒", label: "にもつ" },
+    ],
+  },
+  {
+    id: "night",
+    name: "よる",
+    cards: [
+      { id: "bath", emoji: "🛁", label: "おふろ" },
+      { id: "pajamas", emoji: "🌙", label: "パジャマ" },
+      { id: "sleep", emoji: "🛏️", label: "ねる" },
+    ],
+  },
+];
+
 export const initialRoutineStripState: RoutineStripState = {
   selectedRoutineId: "morning",
   checkedCardIdsByRoutine: {},
-  routines: [
-    {
-      id: "morning",
-      name: "あさ",
-      cards: [
-        { id: "change", emoji: "👕", label: "きがえ" },
-        { id: "brush", emoji: "🪥", label: "はみがき" },
-        { id: "bag", emoji: "🎒", label: "にもつ" },
-      ],
-    },
-    {
-      id: "night",
-      name: "よる",
-      cards: [
-        { id: "bath", emoji: "🛁", label: "おふろ" },
-        { id: "pajamas", emoji: "🌙", label: "パジャマ" },
-        { id: "sleep", emoji: "🛏️", label: "ねる" },
-      ],
-    },
-  ],
+  checkedDate: "",
+  routines: routinePresets,
 };
 
 function cloneRoutineStripState(state: RoutineStripState): RoutineStripState {
@@ -48,6 +52,7 @@ function cloneRoutineStripState(state: RoutineStripState): RoutineStripState {
 
   return {
     selectedRoutineId: state.selectedRoutineId,
+    checkedDate: state.checkedDate,
     checkedCardIdsByRoutine: Object.fromEntries(
       Object.entries(state.checkedCardIdsByRoutine)
         .filter(([routineId]) => routineIds.has(routineId))
@@ -88,9 +93,9 @@ function isRoutine(value: unknown): value is Routine {
   );
 }
 
-export function normalizeRoutineStripState(value: unknown): RoutineStripState {
+export function normalizeRoutineStripState(value: unknown, todayKey = ""): RoutineStripState {
   if (typeof value !== "object" || value === null) {
-    return cloneRoutineStripState(initialRoutineStripState);
+    return cloneRoutineStripState({ ...initialRoutineStripState, checkedDate: todayKey });
   }
 
   const state = value as Partial<RoutineStripState>;
@@ -100,7 +105,7 @@ export function normalizeRoutineStripState(value: unknown): RoutineStripState {
     state.routines.length === 0 ||
     !state.routines.every(isRoutine)
   ) {
-    return cloneRoutineStripState(initialRoutineStripState);
+    return cloneRoutineStripState({ ...initialRoutineStripState, checkedDate: todayKey });
   }
 
   const selectedRoutineId =
@@ -112,11 +117,14 @@ export function normalizeRoutineStripState(value: unknown): RoutineStripState {
     state.checkedCardIdsByRoutine,
     state.routines,
   );
+  const checkedDate = typeof state.checkedDate === "string" ? state.checkedDate : "";
+  const isCurrentDay = todayKey === "" || checkedDate === todayKey;
 
   return cloneRoutineStripState({
     routines: state.routines,
     selectedRoutineId,
-    checkedCardIdsByRoutine,
+    checkedDate: todayKey || checkedDate,
+    checkedCardIdsByRoutine: isCurrentDay ? checkedCardIdsByRoutine : {},
   });
 }
 
@@ -191,6 +199,54 @@ export function createRoutine(
     ],
     selectedRoutineId: routine.id,
     checkedCardIdsByRoutine: state.checkedCardIdsByRoutine,
+    checkedDate: state.checkedDate,
+  };
+}
+
+export function createRoutineFromPreset(
+  state: RoutineStripState,
+  preset: Routine,
+  routineId: string,
+  cardIds: string[],
+): RoutineStripState {
+  const name = preset.name.trim();
+
+  if (
+    !routineId ||
+    !name ||
+    preset.cards.length === 0 ||
+    preset.cards.length !== cardIds.length ||
+    state.routines.some((item) => item.id === routineId) ||
+    state.routines.some((item) =>
+      cardIds.some((cardId) => item.cards.some((existing) => existing.id === cardId)),
+    )
+  ) {
+    return state;
+  }
+
+  const cards: RoutineCard[] = [];
+  for (const [index, card] of preset.cards.entries()) {
+    const nextCard = normalizeCardInput(card);
+    const cardId = cardIds[index];
+    if (!cardId || nextCard === null) {
+      return state;
+    }
+
+    cards.push({ id: cardId, ...nextCard });
+  }
+
+  return {
+    routines: [
+      ...state.routines,
+      {
+        id: routineId,
+        name,
+        cards,
+      },
+    ],
+    selectedRoutineId: routineId,
+    checkedCardIdsByRoutine: state.checkedCardIdsByRoutine,
+    checkedDate: state.checkedDate,
   };
 }
 
@@ -225,13 +281,16 @@ export function deleteRoutine(state: RoutineStripState, routineId: string): Rout
   return {
     routines,
     selectedRoutineId,
+    checkedDate: state.checkedDate,
     checkedCardIdsByRoutine: Object.fromEntries(
       Object.entries(state.checkedCardIdsByRoutine).filter(([id]) => id !== routineId),
     ),
   };
 }
 
-function normalizeCardInput(card: Pick<RoutineCard, "emoji" | "label">): Pick<RoutineCard, "emoji" | "label"> | null {
+function normalizeCardInput(
+  card: Pick<RoutineCard, "emoji" | "label">,
+): Pick<RoutineCard, "emoji" | "label"> | null {
   const emoji = card.emoji.trim();
   const label = card.label.trim();
 
@@ -375,7 +434,9 @@ export function getNextCheckableCardId(state: RoutineStripState, routineId: stri
 export function isRoutineComplete(state: RoutineStripState, routineId: string): boolean {
   const routine = state.routines.find((item) => item.id === routineId);
   return Boolean(
-    routine && routine.cards.length > 0 && getRoutineCheckedCardIds(state, routineId).length === routine.cards.length,
+    routine &&
+      routine.cards.length > 0 &&
+      getRoutineCheckedCardIds(state, routineId).length === routine.cards.length,
   );
 }
 
@@ -383,6 +444,7 @@ export function toggleRoutineCardCheck(
   state: RoutineStripState,
   routineId: string,
   cardId: string,
+  todayKey = state.checkedDate,
 ): RoutineStripState {
   const routine = state.routines.find((item) => item.id === routineId);
   if (!routine || !routine.cards.some((card) => card.id === cardId)) {
@@ -395,6 +457,7 @@ export function toggleRoutineCardCheck(
   if (checkedIndex >= 0) {
     return {
       ...state,
+      checkedDate: todayKey,
       checkedCardIdsByRoutine: {
         ...state.checkedCardIdsByRoutine,
         [routineId]: checkedCardIds.slice(0, checkedIndex),
@@ -408,6 +471,7 @@ export function toggleRoutineCardCheck(
 
   return {
     ...state,
+    checkedDate: todayKey,
     checkedCardIdsByRoutine: {
       ...state.checkedCardIdsByRoutine,
       [routineId]: [...checkedCardIds, cardId],

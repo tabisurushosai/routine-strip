@@ -1,6 +1,7 @@
 import {
   createRoutine,
   createRoutineCard,
+  createRoutineFromPreset,
   deleteRoutineCard,
   deleteRoutine,
   getNextCheckableCardId,
@@ -10,6 +11,7 @@ import {
   moveRoutineCard,
   normalizeRoutineStripState,
   renameRoutine,
+  routinePresets,
   routineStripStateKey,
   selectRoutine,
   toggleRoutineCardCheck,
@@ -26,7 +28,15 @@ if (!app) {
 }
 
 const root = app;
-let state: RoutineStripState = normalizeRoutineStripState(null);
+let state: RoutineStripState = normalizeRoutineStripState(null, getTodayKey());
+
+function getTodayKey(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => {
@@ -49,6 +59,10 @@ function createCardId(): string {
   return `card-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function createPresetRoutineId(presetId: string): string {
+  return `${presetId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 async function updateState(nextState: RoutineStripState): Promise<void> {
   state = nextState;
   await store.set(routineStripStateKey, state);
@@ -66,6 +80,12 @@ function renderRoutineOptions(routines: Routine[], selectedRoutineId: string): s
       const selected = routine.id === selectedRoutineId ? "selected" : "";
       return `<option value="${escapeHtml(routine.id)}" ${selected}>${escapeHtml(routine.name)}</option>`;
     })
+    .join("");
+}
+
+function renderPresetOptions(): string {
+  return routinePresets
+    .map((preset) => `<option value="${escapeHtml(preset.id)}">${escapeHtml(preset.name)}</option>`)
     .join("");
 }
 
@@ -152,9 +172,11 @@ function render(): void {
         grid-template-columns: 56px 1fr auto;
       }
 
-      .routine-editor input {
+      .routine-editor input,
+      .routine-editor select {
         border: 1px solid #c8c8c8;
         border-radius: 8px;
+        background: #fff;
         color: #222;
         font: inherit;
         min-width: 0;
@@ -304,6 +326,12 @@ function render(): void {
           <input id="new-routine-name" placeholder="新しいルーティン" aria-label="新しいルーティン名">
           <button id="add-routine" type="button">追加</button>
         </div>
+        <div class="routine-editor-row">
+          <select id="preset-routine" aria-label="プリセット">
+            ${renderPresetOptions()}
+          </select>
+          <button id="add-preset-routine" type="button">プリセット追加</button>
+        </div>
         <button id="delete-routine" type="button" ${state.routines.length <= 1 ? "disabled" : ""}>
           削除
         </button>
@@ -351,6 +379,25 @@ function render(): void {
     await updateState(deleteRoutine(state, state.selectedRoutineId));
   });
 
+  const presetRoutine = root.querySelector<HTMLSelectElement>("#preset-routine");
+  const addPresetButton = root.querySelector<HTMLButtonElement>("#add-preset-routine");
+  addPresetButton?.addEventListener("click", async () => {
+    const preset = routinePresets.find((item) => item.id === presetRoutine?.value);
+    if (!preset) {
+      return;
+    }
+
+    const routineId = createPresetRoutineId(preset.id);
+    await updateState(
+      createRoutineFromPreset(
+        state,
+        preset,
+        routineId,
+        preset.cards.map(() => `${routineId}-${createCardId()}`),
+      ),
+    );
+  });
+
   const newCardEmoji = root.querySelector<HTMLInputElement>("#new-card-emoji");
   const newCardLabel = root.querySelector<HTMLInputElement>("#new-card-label");
   const addCardButton = root.querySelector<HTMLButtonElement>("#add-card");
@@ -386,7 +433,7 @@ function render(): void {
     button.addEventListener("click", async () => {
       const cardId = button.dataset.cardCheck;
       if (cardId) {
-        await updateState(toggleRoutineCardCheck(state, state.selectedRoutineId, cardId));
+        await updateState(toggleRoutineCardCheck(state, state.selectedRoutineId, cardId, getTodayKey()));
       }
     });
   });
@@ -421,7 +468,7 @@ function render(): void {
 
 async function init(): Promise<void> {
   const savedState = await store.get<unknown>(routineStripStateKey);
-  state = normalizeRoutineStripState(savedState);
+  state = normalizeRoutineStripState(savedState, getTodayKey());
   await store.set(routineStripStateKey, state);
   render();
 }
