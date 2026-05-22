@@ -1,0 +1,14 @@
+# routine-strip TODO
+- [ ] T001: src/popup.ts に popup骨格(ルーティン選択 + 手順カード列)を構築
+- [ ] T1B: 保存は src/storage.ts の store(get/set/remove)経由に統一し、状態・ロジックは src/core/ に chrome.*/DOM 非依存で分離する(将来PWA移植のため)
+- [ ] T002: ルーティンのCRUD(あさ/よる等)を chrome.storage.local に保存・読込
+- [ ] T003: ルーティン内カードのCRUD(絵文字/ことば)+並べ替え
+- [ ] T004: 上から順にチェック→全完了で演出
+- [ ] T005: チェックは当日リセット(順番定義は保持)、プリセット内蔵
+- [ ] T006: 保護者/子供モード切替を簡易PIN(storage.local)で実装
+- [ ] T007: 起動時に storage.local から全状態を復元
+- [ ] T008: _locales ja/en を chrome.i18n で全UIに適用
+- [ ] T009: Premiumゲート(7日トライアル + Stripe Checkout URL)。無料はルーティン1つ、Premiumで無制限+カード差し替え
+- [ ] T010: npm run build を通し ts/lint を解消
+- [ ] T011: release/routine-strip.zip 生成(node_modules除外)
+- [ ] T012: legal/PRIVACY.md と TERMS.md 作成(外部通信なし・データ収集なし・医療効果を主張しない)
