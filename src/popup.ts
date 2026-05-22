@@ -1,11 +1,15 @@
 import {
   createRoutine,
+  createRoutineCard,
+  deleteRoutineCard,
   deleteRoutine,
   getSelectedRoutine,
+  moveRoutineCard,
   normalizeRoutineStripState,
   renameRoutine,
   routineStripStateKey,
   selectRoutine,
+  updateRoutineCard,
   type Routine,
   type RoutineStripState,
 } from "./core/routines";
@@ -37,10 +41,19 @@ function createRoutineId(): string {
   return `routine-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function createCardId(): string {
+  return `card-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 async function updateState(nextState: RoutineStripState): Promise<void> {
   state = nextState;
   await store.set(routineStripStateKey, state);
   render();
+}
+
+function findInputByData(attribute: "cardEmoji" | "cardLabel", value: string): HTMLInputElement | null {
+  const inputs = root.querySelectorAll<HTMLInputElement>("input");
+  return Array.from(inputs).find((input) => input.dataset[attribute] === value) ?? null;
 }
 
 function renderRoutineOptions(routines: Routine[], selectedRoutineId: string): string {
@@ -58,8 +71,14 @@ function renderCards(routine: Routine): string {
       (card, index) => `
         <li class="routine-card">
           <span class="card-order">${index + 1}</span>
-          <span class="card-emoji" aria-hidden="true">${escapeHtml(card.emoji)}</span>
-          <span class="card-label">${escapeHtml(card.label)}</span>
+          <input class="card-emoji-input" data-card-emoji="${escapeHtml(card.id)}" value="${escapeHtml(card.emoji)}" aria-label="${escapeHtml(card.label)}の絵文字">
+          <input class="card-label-input" data-card-label="${escapeHtml(card.id)}" value="${escapeHtml(card.label)}" aria-label="${escapeHtml(card.label)}のことば">
+          <div class="card-actions">
+            <button type="button" data-card-save="${escapeHtml(card.id)}">保存</button>
+            <button type="button" data-card-up="${escapeHtml(card.id)}" ${index === 0 ? "disabled" : ""}>↑</button>
+            <button type="button" data-card-down="${escapeHtml(card.id)}" ${index === routine.cards.length - 1 ? "disabled" : ""}>↓</button>
+            <button type="button" data-card-delete="${escapeHtml(card.id)}">削除</button>
+          </div>
         </li>
       `,
     )
@@ -102,10 +121,15 @@ function render(): void {
         gap: 8px;
       }
 
-      .routine-editor-row {
+      .routine-editor-row,
+      .card-editor-row {
         display: grid;
         gap: 6px;
         grid-template-columns: 1fr auto;
+      }
+
+      .card-editor-row {
+        grid-template-columns: 56px 1fr auto;
       }
 
       .routine-editor input {
@@ -140,13 +164,13 @@ function render(): void {
       }
 
       .routine-card {
-        align-items: center;
+        align-items: start;
         border: 1px solid #d9d9d9;
         border-radius: 8px;
         display: grid;
-        gap: 10px;
-        grid-template-columns: 28px 36px 1fr;
-        min-height: 52px;
+        gap: 8px;
+        grid-template-columns: 28px 48px 1fr;
+        min-height: 80px;
         padding: 8px 10px;
       }
 
@@ -163,16 +187,42 @@ function render(): void {
         width: 24px;
       }
 
-      .card-emoji {
-        font-size: 24px;
-        line-height: 1;
+      .card-emoji-input,
+      .card-label-input,
+      .card-editor-row input {
+        border: 1px solid #c8c8c8;
+        border-radius: 8px;
+        color: #222;
+        font: inherit;
+        min-width: 0;
+        padding: 8px 10px;
+      }
+
+      .card-emoji-input {
         text-align: center;
       }
 
-      .card-label {
+      .card-actions {
+        display: grid;
+        gap: 6px;
+        grid-column: 2 / 4;
+        grid-template-columns: repeat(4, 1fr);
+      }
+
+      .card-actions button,
+      .card-editor-row button {
+        border: 1px solid #b8b8b8;
+        border-radius: 8px;
+        background: #fff;
         color: #222;
-        font-size: 16px;
+        font: inherit;
+        font-size: 12px;
         font-weight: 700;
+        padding: 8px 6px;
+      }
+
+      .card-actions button:disabled {
+        color: #999;
       }
     </style>
     <section class="routine-shell" aria-label="やることストリップ">
@@ -198,6 +248,11 @@ function render(): void {
       <ol class="routine-list">
         ${renderCards(selectedRoutine)}
       </ol>
+      <div class="card-editor-row" aria-label="カード追加">
+        <input id="new-card-emoji" maxlength="4" placeholder="😀" aria-label="新しいカードの絵文字">
+        <input id="new-card-label" placeholder="ことば" aria-label="新しいカードのことば">
+        <button id="add-card" type="button">追加</button>
+      </div>
     </section>
   `;
 
@@ -226,6 +281,64 @@ function render(): void {
   const deleteButton = root.querySelector<HTMLButtonElement>("#delete-routine");
   deleteButton?.addEventListener("click", async () => {
     await updateState(deleteRoutine(state, state.selectedRoutineId));
+  });
+
+  const newCardEmoji = root.querySelector<HTMLInputElement>("#new-card-emoji");
+  const newCardLabel = root.querySelector<HTMLInputElement>("#new-card-label");
+  const addCardButton = root.querySelector<HTMLButtonElement>("#add-card");
+  addCardButton?.addEventListener("click", async () => {
+    await updateState(
+      createRoutineCard(state, state.selectedRoutineId, {
+        id: createCardId(),
+        emoji: newCardEmoji?.value ?? "",
+        label: newCardLabel?.value ?? "",
+      }),
+    );
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-card-save]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const cardId = button.dataset.cardSave;
+      if (!cardId) {
+        return;
+      }
+
+      const emojiInput = findInputByData("cardEmoji", cardId);
+      const labelInput = findInputByData("cardLabel", cardId);
+      await updateState(
+        updateRoutineCard(state, state.selectedRoutineId, cardId, {
+          emoji: emojiInput?.value ?? "",
+          label: labelInput?.value ?? "",
+        }),
+      );
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-card-up]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const cardId = button.dataset.cardUp;
+      if (cardId) {
+        await updateState(moveRoutineCard(state, state.selectedRoutineId, cardId, "up"));
+      }
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-card-down]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const cardId = button.dataset.cardDown;
+      if (cardId) {
+        await updateState(moveRoutineCard(state, state.selectedRoutineId, cardId, "down"));
+      }
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-card-delete]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const cardId = button.dataset.cardDelete;
+      if (cardId) {
+        await updateState(deleteRoutineCard(state, state.selectedRoutineId, cardId));
+      }
+    });
   });
 }
 

@@ -179,6 +179,114 @@ export function deleteRoutine(state: RoutineStripState, routineId: string): Rout
   };
 }
 
+function normalizeCardInput(card: Pick<RoutineCard, "emoji" | "label">): Pick<RoutineCard, "emoji" | "label"> | null {
+  const emoji = card.emoji.trim();
+  const label = card.label.trim();
+
+  if (!emoji || !label) {
+    return null;
+  }
+
+  return { emoji, label };
+}
+
+export function createRoutineCard(
+  state: RoutineStripState,
+  routineId: string,
+  card: RoutineCard,
+): RoutineStripState {
+  const nextCard = normalizeCardInput(card);
+
+  if (
+    !card.id ||
+    nextCard === null ||
+    !state.routines.some((routine) => routine.id === routineId) ||
+    state.routines.some((routine) => routine.cards.some((item) => item.id === card.id))
+  ) {
+    return state;
+  }
+
+  return {
+    ...state,
+    routines: state.routines.map((routine) =>
+      routine.id === routineId
+        ? { ...routine, cards: [...routine.cards, { id: card.id, ...nextCard }] }
+        : routine,
+    ),
+  };
+}
+
+export function updateRoutineCard(
+  state: RoutineStripState,
+  routineId: string,
+  cardId: string,
+  card: Pick<RoutineCard, "emoji" | "label">,
+): RoutineStripState {
+  const nextCard = normalizeCardInput(card);
+
+  if (nextCard === null) {
+    return state;
+  }
+
+  return {
+    ...state,
+    routines: state.routines.map((routine) =>
+      routine.id === routineId
+        ? {
+            ...routine,
+            cards: routine.cards.map((item) =>
+              item.id === cardId ? { ...item, ...nextCard } : item,
+            ),
+          }
+        : routine,
+    ),
+  };
+}
+
+export function deleteRoutineCard(
+  state: RoutineStripState,
+  routineId: string,
+  cardId: string,
+): RoutineStripState {
+  return {
+    ...state,
+    routines: state.routines.map((routine) =>
+      routine.id === routineId
+        ? { ...routine, cards: routine.cards.filter((card) => card.id !== cardId) }
+        : routine,
+    ),
+  };
+}
+
+export function moveRoutineCard(
+  state: RoutineStripState,
+  routineId: string,
+  cardId: string,
+  direction: "up" | "down",
+): RoutineStripState {
+  return {
+    ...state,
+    routines: state.routines.map((routine) => {
+      if (routine.id !== routineId) {
+        return routine;
+      }
+
+      const fromIndex = routine.cards.findIndex((card) => card.id === cardId);
+      const toIndex = direction === "up" ? fromIndex - 1 : fromIndex + 1;
+
+      if (fromIndex < 0 || toIndex < 0 || toIndex >= routine.cards.length) {
+        return routine;
+      }
+
+      const cards = [...routine.cards];
+      const [movedCard] = cards.splice(fromIndex, 1);
+      cards.splice(toIndex, 0, movedCard);
+
+      return { ...routine, cards };
+    }),
+  };
+}
+
 export function getSelectedRoutine(state: RoutineStripState): Routine {
   return (
     state.routines.find((routine) => routine.id === state.selectedRoutineId) ??
