@@ -31,6 +31,7 @@ import { restoreAppState } from "./core/appState";
 import { store } from "./storage";
 
 const app = document.querySelector<HTMLDivElement>("#app");
+const appTitle = document.querySelector<HTMLHeadingElement>("#app-title");
 
 if (!app) {
   throw new Error("Missing #app element");
@@ -39,6 +40,10 @@ if (!app) {
 const root = app;
 let state: RoutineStripState = normalizeRoutineStripState(null, getTodayKey());
 let modeState: ModeState = normalizeModeState(null);
+
+function msg(key: string, substitutions?: string | string[]): string {
+  return chrome.i18n.getMessage(key, substitutions) || key;
+}
 
 function getTodayKey(): string {
   const now = new Date();
@@ -101,29 +106,60 @@ function renderRoutineOptions(routines: Routine[], selectedRoutineId: string): s
 
 function renderPresetOptions(): string {
   return routinePresets
-    .map((preset) => `<option value="${escapeHtml(preset.id)}">${escapeHtml(preset.name)}</option>`)
+    .map((preset) => `<option value="${escapeHtml(preset.id)}">${escapeHtml(getPresetName(preset))}</option>`)
     .join("");
+}
+
+function getPresetName(preset: Routine): string {
+  return msg(`preset_${preset.id}_name`) || preset.name;
+}
+
+function getPresetCardLabel(presetId: string, cardId: string, fallback: string): string {
+  return msg(`preset_${presetId}_${cardId}_label`) || fallback;
+}
+
+function localizePreset(preset: Routine): Routine {
+  return {
+    ...preset,
+    name: getPresetName(preset),
+    cards: preset.cards.map((card) => ({
+      ...card,
+      label: getPresetCardLabel(preset.id, card.id, card.label),
+    })),
+  };
+}
+
+function localizeInitialState(nextState: RoutineStripState): RoutineStripState {
+  return {
+    ...nextState,
+    routines: nextState.routines.map((routine) => {
+      const preset = routinePresets.find((item) => item.id === routine.id);
+      return preset ? localizePreset(preset) : routine;
+    }),
+  };
 }
 
 function renderModePanel(): string {
   const isParentMode = modeState.mode === "parent";
 
   return `
-    <div class="mode-panel" aria-label="モード切替">
-      <div class="mode-status">モード: ${isParentMode ? "保護者" : "子供"}</div>
+    <div class="mode-panel" aria-label="${escapeHtml(msg("modePanelLabel"))}">
+      <div class="mode-status">${escapeHtml(
+        msg("modeStatus", isParentMode ? msg("parentMode") : msg("childMode")),
+      )}</div>
       ${
         isParentMode
           ? `
             <div class="mode-row">
-              <input id="parent-pin" inputmode="numeric" autocomplete="off" placeholder="4〜8桁のPIN" aria-label="保護者PIN">
-              <button id="save-parent-pin" type="button">PIN保存</button>
-              <button id="switch-child-mode" type="button">子供モード</button>
+              <input id="parent-pin" inputmode="numeric" autocomplete="off" placeholder="${escapeHtml(msg("parentPinPlaceholder"))}" aria-label="${escapeHtml(msg("parentPinLabel"))}">
+              <button id="save-parent-pin" type="button">${escapeHtml(msg("savePinButton"))}</button>
+              <button id="switch-child-mode" type="button">${escapeHtml(msg("childMode"))}</button>
             </div>
           `
           : `
             <div class="mode-row">
-              <input id="unlock-parent-pin" inputmode="numeric" autocomplete="off" placeholder="PIN" aria-label="保護者PIN">
-              <button id="unlock-parent-mode" type="button">保護者モード</button>
+              <input id="unlock-parent-pin" inputmode="numeric" autocomplete="off" placeholder="${escapeHtml(msg("pinPlaceholder"))}" aria-label="${escapeHtml(msg("parentPinLabel"))}">
+              <button id="unlock-parent-mode" type="button">${escapeHtml(msg("parentMode"))}</button>
             </div>
           `
       }
@@ -148,7 +184,7 @@ function renderCards(routine: Routine): string {
             type="button"
             class="card-check"
             data-card-check="${escapeHtml(card.id)}"
-            aria-label="${escapeHtml(card.label)}を${checked ? "未完了に戻す" : "完了にする"}"
+            aria-label="${escapeHtml(msg(checked ? "markCardIncompleteLabel" : "markCardCompleteLabel", card.label))}"
             ${canCheck ? "" : "disabled"}
           >
             ${checked ? "✓" : ""}
@@ -156,13 +192,13 @@ function renderCards(routine: Routine): string {
           ${
             isParentMode
               ? `
-                <input class="card-emoji-input" data-card-emoji="${escapeHtml(card.id)}" value="${escapeHtml(card.emoji)}" aria-label="${escapeHtml(card.label)}の絵文字">
-                <input class="card-label-input" data-card-label="${escapeHtml(card.id)}" value="${escapeHtml(card.label)}" aria-label="${escapeHtml(card.label)}のことば">
+                <input class="card-emoji-input" data-card-emoji="${escapeHtml(card.id)}" value="${escapeHtml(card.emoji)}" aria-label="${escapeHtml(msg("cardEmojiLabel", card.label))}">
+                <input class="card-label-input" data-card-label="${escapeHtml(card.id)}" value="${escapeHtml(card.label)}" aria-label="${escapeHtml(msg("cardWordLabel", card.label))}">
                 <div class="card-actions">
-                  <button type="button" data-card-save="${escapeHtml(card.id)}">保存</button>
+                  <button type="button" data-card-save="${escapeHtml(card.id)}">${escapeHtml(msg("saveButton"))}</button>
                   <button type="button" data-card-up="${escapeHtml(card.id)}" ${index === 0 ? "disabled" : ""}>↑</button>
                   <button type="button" data-card-down="${escapeHtml(card.id)}" ${index === routine.cards.length - 1 ? "disabled" : ""}>↓</button>
-                  <button type="button" data-card-delete="${escapeHtml(card.id)}">削除</button>
+                  <button type="button" data-card-delete="${escapeHtml(card.id)}">${escapeHtml(msg("deleteButton"))}</button>
                 </div>
               `
               : `
@@ -180,6 +216,10 @@ function render(): void {
   const selectedRoutine = getSelectedRoutine(state);
   const selectedRoutineComplete = isRoutineComplete(state, selectedRoutine.id);
   const isParentMode = modeState.mode === "parent";
+  document.title = msg("extName");
+  if (appTitle) {
+    appTitle.textContent = msg("extName");
+  }
 
   root.innerHTML = `
     <style>
@@ -420,10 +460,10 @@ function render(): void {
         text-align: center;
       }
     </style>
-    <section class="routine-shell" aria-label="やることストリップ">
+    <section class="routine-shell" aria-label="${escapeHtml(msg("extName"))}">
       ${renderModePanel()}
       <div class="routine-select">
-        <label for="routine-select">ルーティン</label>
+        <label for="routine-select">${escapeHtml(msg("routineSelectLabel"))}</label>
         <select id="routine-select">
           ${renderRoutineOptions(state.routines, state.selectedRoutineId)}
         </select>
@@ -431,23 +471,23 @@ function render(): void {
       ${
         isParentMode
           ? `
-            <div class="routine-editor" aria-label="ルーティン編集">
+            <div class="routine-editor" aria-label="${escapeHtml(msg("routineEditorLabel"))}">
               <div class="routine-editor-row">
-                <input id="routine-name" value="${escapeHtml(selectedRoutine.name)}" aria-label="ルーティン名">
-                <button id="rename-routine" type="button">変更</button>
+                <input id="routine-name" value="${escapeHtml(selectedRoutine.name)}" aria-label="${escapeHtml(msg("routineNameLabel"))}">
+                <button id="rename-routine" type="button">${escapeHtml(msg("renameButton"))}</button>
               </div>
               <div class="routine-editor-row">
-                <input id="new-routine-name" placeholder="新しいルーティン" aria-label="新しいルーティン名">
-                <button id="add-routine" type="button">追加</button>
+                <input id="new-routine-name" placeholder="${escapeHtml(msg("newRoutinePlaceholder"))}" aria-label="${escapeHtml(msg("newRoutineNameLabel"))}">
+                <button id="add-routine" type="button">${escapeHtml(msg("addButton"))}</button>
               </div>
               <div class="routine-editor-row">
-                <select id="preset-routine" aria-label="プリセット">
+                <select id="preset-routine" aria-label="${escapeHtml(msg("presetLabel"))}">
                   ${renderPresetOptions()}
                 </select>
-                <button id="add-preset-routine" type="button">プリセット追加</button>
+                <button id="add-preset-routine" type="button">${escapeHtml(msg("addPresetButton"))}</button>
               </div>
               <button id="delete-routine" type="button" ${state.routines.length <= 1 ? "disabled" : ""}>
-                削除
+                ${escapeHtml(msg("deleteButton"))}
               </button>
             </div>
           `
@@ -458,16 +498,16 @@ function render(): void {
       </ol>
       ${
         selectedRoutineComplete
-          ? '<div class="routine-complete" role="status" aria-live="polite">ぜんぶできた！</div>'
+          ? `<div class="routine-complete" role="status" aria-live="polite">${escapeHtml(msg("routineComplete"))}</div>`
           : ""
       }
       ${
         isParentMode
           ? `
-            <div class="card-editor-row" aria-label="カード追加">
-              <input id="new-card-emoji" maxlength="4" placeholder="😀" aria-label="新しいカードの絵文字">
-              <input id="new-card-label" placeholder="ことば" aria-label="新しいカードのことば">
-              <button id="add-card" type="button">追加</button>
+            <div class="card-editor-row" aria-label="${escapeHtml(msg("addCardLabel"))}">
+              <input id="new-card-emoji" maxlength="4" placeholder="😀" aria-label="${escapeHtml(msg("newCardEmojiLabel"))}">
+              <input id="new-card-label" placeholder="${escapeHtml(msg("cardWordPlaceholder"))}" aria-label="${escapeHtml(msg("newCardWordLabel"))}">
+              <button id="add-card" type="button">${escapeHtml(msg("addButton"))}</button>
             </div>
           `
           : ""
@@ -531,7 +571,7 @@ function render(): void {
     await updateState(
       createRoutineFromPreset(
         state,
-        preset,
+        localizePreset(preset),
         routineId,
         preset.cards.map(() => `${routineId}-${createCardId()}`),
       ),
@@ -612,7 +652,7 @@ async function init(): Promise<void> {
     store.get<unknown>(modeStateKey),
   ]);
   const restoredState = restoreAppState(savedRoutineState, savedModeState, getTodayKey());
-  state = restoredState.routineState;
+  state = savedRoutineState === null ? localizeInitialState(restoredState.routineState) : restoredState.routineState;
   modeState = restoredState.modeState;
   await store.set(routineStripStateKey, state);
   await store.set(modeStateKey, modeState);
