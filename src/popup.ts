@@ -19,6 +19,14 @@ import {
   type Routine,
   type RoutineStripState,
 } from "./core/routines";
+import {
+  modeStateKey,
+  normalizeModeState,
+  setParentPin,
+  switchToChildMode,
+  unlockParentMode,
+  type ModeState,
+} from "./core/mode";
 import { store } from "./storage";
 
 const app = document.querySelector<HTMLDivElement>("#app");
@@ -29,6 +37,7 @@ if (!app) {
 
 const root = app;
 let state: RoutineStripState = normalizeRoutineStripState(null, getTodayKey());
+let modeState: ModeState = normalizeModeState(null);
 
 function getTodayKey(): string {
   const now = new Date();
@@ -69,6 +78,12 @@ async function updateState(nextState: RoutineStripState): Promise<void> {
   render();
 }
 
+async function updateModeState(nextState: ModeState): Promise<void> {
+  modeState = nextState;
+  await store.set(modeStateKey, modeState);
+  render();
+}
+
 function findInputByData(attribute: "cardEmoji" | "cardLabel", value: string): HTMLInputElement | null {
   const inputs = root.querySelectorAll<HTMLInputElement>("input");
   return Array.from(inputs).find((input) => input.dataset[attribute] === value) ?? null;
@@ -89,9 +104,36 @@ function renderPresetOptions(): string {
     .join("");
 }
 
+function renderModePanel(): string {
+  const isParentMode = modeState.mode === "parent";
+
+  return `
+    <div class="mode-panel" aria-label="モード切替">
+      <div class="mode-status">モード: ${isParentMode ? "保護者" : "子供"}</div>
+      ${
+        isParentMode
+          ? `
+            <div class="mode-row">
+              <input id="parent-pin" inputmode="numeric" autocomplete="off" placeholder="4〜8桁のPIN" aria-label="保護者PIN">
+              <button id="save-parent-pin" type="button">PIN保存</button>
+              <button id="switch-child-mode" type="button">子供モード</button>
+            </div>
+          `
+          : `
+            <div class="mode-row">
+              <input id="unlock-parent-pin" inputmode="numeric" autocomplete="off" placeholder="PIN" aria-label="保護者PIN">
+              <button id="unlock-parent-mode" type="button">保護者モード</button>
+            </div>
+          `
+      }
+    </div>
+  `;
+}
+
 function renderCards(routine: Routine): string {
   const checkedCardIds = getRoutineCheckedCardIds(state, routine.id);
   const nextCheckableCardId = getNextCheckableCardId(state, routine.id);
+  const isParentMode = modeState.mode === "parent";
 
   return routine.cards
     .map((card, index) => {
@@ -110,14 +152,23 @@ function renderCards(routine: Routine): string {
           >
             ${checked ? "✓" : ""}
           </button>
-          <input class="card-emoji-input" data-card-emoji="${escapeHtml(card.id)}" value="${escapeHtml(card.emoji)}" aria-label="${escapeHtml(card.label)}の絵文字">
-          <input class="card-label-input" data-card-label="${escapeHtml(card.id)}" value="${escapeHtml(card.label)}" aria-label="${escapeHtml(card.label)}のことば">
-          <div class="card-actions">
-            <button type="button" data-card-save="${escapeHtml(card.id)}">保存</button>
-            <button type="button" data-card-up="${escapeHtml(card.id)}" ${index === 0 ? "disabled" : ""}>↑</button>
-            <button type="button" data-card-down="${escapeHtml(card.id)}" ${index === routine.cards.length - 1 ? "disabled" : ""}>↓</button>
-            <button type="button" data-card-delete="${escapeHtml(card.id)}">削除</button>
-          </div>
+          ${
+            isParentMode
+              ? `
+                <input class="card-emoji-input" data-card-emoji="${escapeHtml(card.id)}" value="${escapeHtml(card.emoji)}" aria-label="${escapeHtml(card.label)}の絵文字">
+                <input class="card-label-input" data-card-label="${escapeHtml(card.id)}" value="${escapeHtml(card.label)}" aria-label="${escapeHtml(card.label)}のことば">
+                <div class="card-actions">
+                  <button type="button" data-card-save="${escapeHtml(card.id)}">保存</button>
+                  <button type="button" data-card-up="${escapeHtml(card.id)}" ${index === 0 ? "disabled" : ""}>↑</button>
+                  <button type="button" data-card-down="${escapeHtml(card.id)}" ${index === routine.cards.length - 1 ? "disabled" : ""}>↓</button>
+                  <button type="button" data-card-delete="${escapeHtml(card.id)}">削除</button>
+                </div>
+              `
+              : `
+                <span class="card-emoji">${escapeHtml(card.emoji)}</span>
+                <span class="card-label">${escapeHtml(card.label)}</span>
+              `
+          }
         </li>
       `;
     })
@@ -127,6 +178,7 @@ function renderCards(routine: Routine): string {
 function render(): void {
   const selectedRoutine = getSelectedRoutine(state);
   const selectedRoutineComplete = isRoutineComplete(state, selectedRoutine.id);
+  const isParentMode = modeState.mode === "parent";
 
   root.innerHTML = `
     <style>
@@ -153,6 +205,46 @@ function render(): void {
         background: #fff;
         color: #222;
         font: inherit;
+        padding: 8px 10px;
+      }
+
+      .mode-panel {
+        border: 1px solid #d9d9d9;
+        border-radius: 8px;
+        display: grid;
+        gap: 8px;
+        padding: 8px 10px;
+      }
+
+      .mode-status {
+        color: #333;
+        font-size: 12px;
+        font-weight: 800;
+      }
+
+      .mode-row {
+        display: grid;
+        gap: 6px;
+        grid-template-columns: 1fr auto auto;
+      }
+
+      .mode-row input {
+        border: 1px solid #c8c8c8;
+        border-radius: 8px;
+        color: #222;
+        font: inherit;
+        min-width: 0;
+        padding: 8px 10px;
+      }
+
+      .mode-row button {
+        border: 1px solid #b8b8b8;
+        border-radius: 8px;
+        background: #fff;
+        color: #222;
+        font: inherit;
+        font-size: 12px;
+        font-weight: 700;
         padding: 8px 10px;
       }
 
@@ -249,6 +341,23 @@ function render(): void {
         text-align: center;
       }
 
+      .card-emoji {
+        align-items: center;
+        display: inline-flex;
+        font-size: 28px;
+        justify-content: center;
+        min-height: 36px;
+      }
+
+      .card-label {
+        align-items: center;
+        color: #222;
+        display: inline-flex;
+        font-size: 18px;
+        font-weight: 800;
+        min-height: 36px;
+      }
+
       .card-check {
         align-items: center;
         background: #fff;
@@ -311,31 +420,38 @@ function render(): void {
       }
     </style>
     <section class="routine-shell" aria-label="やることストリップ">
+      ${renderModePanel()}
       <div class="routine-select">
         <label for="routine-select">ルーティン</label>
         <select id="routine-select">
           ${renderRoutineOptions(state.routines, state.selectedRoutineId)}
         </select>
       </div>
-      <div class="routine-editor" aria-label="ルーティン編集">
-        <div class="routine-editor-row">
-          <input id="routine-name" value="${escapeHtml(selectedRoutine.name)}" aria-label="ルーティン名">
-          <button id="rename-routine" type="button">変更</button>
-        </div>
-        <div class="routine-editor-row">
-          <input id="new-routine-name" placeholder="新しいルーティン" aria-label="新しいルーティン名">
-          <button id="add-routine" type="button">追加</button>
-        </div>
-        <div class="routine-editor-row">
-          <select id="preset-routine" aria-label="プリセット">
-            ${renderPresetOptions()}
-          </select>
-          <button id="add-preset-routine" type="button">プリセット追加</button>
-        </div>
-        <button id="delete-routine" type="button" ${state.routines.length <= 1 ? "disabled" : ""}>
-          削除
-        </button>
-      </div>
+      ${
+        isParentMode
+          ? `
+            <div class="routine-editor" aria-label="ルーティン編集">
+              <div class="routine-editor-row">
+                <input id="routine-name" value="${escapeHtml(selectedRoutine.name)}" aria-label="ルーティン名">
+                <button id="rename-routine" type="button">変更</button>
+              </div>
+              <div class="routine-editor-row">
+                <input id="new-routine-name" placeholder="新しいルーティン" aria-label="新しいルーティン名">
+                <button id="add-routine" type="button">追加</button>
+              </div>
+              <div class="routine-editor-row">
+                <select id="preset-routine" aria-label="プリセット">
+                  ${renderPresetOptions()}
+                </select>
+                <button id="add-preset-routine" type="button">プリセット追加</button>
+              </div>
+              <button id="delete-routine" type="button" ${state.routines.length <= 1 ? "disabled" : ""}>
+                削除
+              </button>
+            </div>
+          `
+          : ""
+      }
       <ol class="routine-list">
         ${renderCards(selectedRoutine)}
       </ol>
@@ -344,13 +460,36 @@ function render(): void {
           ? '<div class="routine-complete" role="status" aria-live="polite">ぜんぶできた！</div>'
           : ""
       }
-      <div class="card-editor-row" aria-label="カード追加">
-        <input id="new-card-emoji" maxlength="4" placeholder="😀" aria-label="新しいカードの絵文字">
-        <input id="new-card-label" placeholder="ことば" aria-label="新しいカードのことば">
-        <button id="add-card" type="button">追加</button>
-      </div>
+      ${
+        isParentMode
+          ? `
+            <div class="card-editor-row" aria-label="カード追加">
+              <input id="new-card-emoji" maxlength="4" placeholder="😀" aria-label="新しいカードの絵文字">
+              <input id="new-card-label" placeholder="ことば" aria-label="新しいカードのことば">
+              <button id="add-card" type="button">追加</button>
+            </div>
+          `
+          : ""
+      }
     </section>
   `;
+
+  const parentPin = root.querySelector<HTMLInputElement>("#parent-pin");
+  const saveParentPin = root.querySelector<HTMLButtonElement>("#save-parent-pin");
+  saveParentPin?.addEventListener("click", async () => {
+    await updateModeState(setParentPin(modeState, parentPin?.value ?? ""));
+  });
+
+  const switchChildMode = root.querySelector<HTMLButtonElement>("#switch-child-mode");
+  switchChildMode?.addEventListener("click", async () => {
+    await updateModeState(switchToChildMode(modeState));
+  });
+
+  const unlockParentPin = root.querySelector<HTMLInputElement>("#unlock-parent-pin");
+  const unlockParentModeButton = root.querySelector<HTMLButtonElement>("#unlock-parent-mode");
+  unlockParentModeButton?.addEventListener("click", async () => {
+    await updateModeState(unlockParentMode(modeState, unlockParentPin?.value ?? ""));
+  });
 
   const routineSelect = root.querySelector<HTMLSelectElement>("#routine-select");
   routineSelect?.addEventListener("change", async () => {
