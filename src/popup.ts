@@ -27,6 +27,7 @@ import {
   unlockParentMode,
   type ModeState,
 } from "./core/mode";
+import { restoreAppState } from "./core/appState";
 import { store } from "./storage";
 
 const app = document.querySelector<HTMLDivElement>("#app");
@@ -606,9 +607,15 @@ function render(): void {
 }
 
 async function init(): Promise<void> {
-  const savedState = await store.get<unknown>(routineStripStateKey);
-  state = normalizeRoutineStripState(savedState, getTodayKey());
+  const [savedRoutineState, savedModeState] = await Promise.all([
+    store.get<unknown>(routineStripStateKey),
+    store.get<unknown>(modeStateKey),
+  ]);
+  const restoredState = restoreAppState(savedRoutineState, savedModeState, getTodayKey());
+  state = restoredState.routineState;
+  modeState = restoredState.modeState;
   await store.set(routineStripStateKey, state);
+  await store.set(modeStateKey, modeState);
   render();
 }
 

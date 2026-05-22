@@ -6,7 +6,7 @@
 - [x] T004: 上から順にチェック→全完了で演出
 - [x] T005: チェックは当日リセット(順番定義は保持)、プリセット内蔵
 - [x] T006: 保護者/子供モード切替を簡易PIN(storage.local)で実装
-- [ ] T007: 起動時に storage.local から全状態を復元
+- [x] T007: 起動時に storage.local から全状態を復元
 - [ ] T008: _locales ja/en を chrome.i18n で全UIに適用
 - [ ] T009: Premiumゲート(7日トライアル + Stripe Checkout URL)。無料はルーティン1つ、Premiumで無制限+カード差し替え
 - [ ] T010: npm run build を通し ts/lint を解消
