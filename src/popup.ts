@@ -27,6 +27,16 @@ import {
   unlockParentMode,
   type ModeState,
 } from "./core/mode";
+import {
+  canCreateRoutine,
+  canCustomizeCards,
+  getPremiumStatus,
+  premiumStateKey,
+  startPremiumTrial,
+  stripeCheckoutUrl,
+  unlockPremium,
+  type PremiumState,
+} from "./core/premium";
 import { restoreAppState } from "./core/appState";
 import { store } from "./storage";
 
@@ -40,6 +50,10 @@ if (!app) {
 const root = app;
 let state: RoutineStripState = normalizeRoutineStripState(null, getTodayKey());
 let modeState: ModeState = normalizeModeState(null);
+let premiumState: PremiumState = {
+  trialStartedAt: "",
+  premiumUnlocked: false,
+};
 
 function msg(key: string, substitutions?: string | string[]): string {
   return chrome.i18n.getMessage(key, substitutions) || key;
@@ -51,6 +65,10 @@ function getTodayKey(): string {
   const month = String(now.getMonth() + 1).padStart(2, "0");
   const day = String(now.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+function getNowIso(): string {
+  return new Date().toISOString();
 }
 
 function escapeHtml(value: string): string {
@@ -87,6 +105,12 @@ async function updateState(nextState: RoutineStripState): Promise<void> {
 async function updateModeState(nextState: ModeState): Promise<void> {
   modeState = nextState;
   await store.set(modeStateKey, modeState);
+  render();
+}
+
+async function updatePremiumState(nextState: PremiumState): Promise<void> {
+  premiumState = nextState;
+  await store.set(premiumStateKey, premiumState);
   render();
 }
 
@@ -167,10 +191,43 @@ function renderModePanel(): string {
   `;
 }
 
+function renderPremiumPanel(): string {
+  const status = getPremiumStatus(premiumState, getNowIso());
+  const statusMessage = premiumState.premiumUnlocked
+    ? msg("premiumStatusUnlocked")
+    : status.trialActive
+      ? msg("premiumStatusTrial", String(status.trialDaysRemaining))
+      : status.trialAvailable
+        ? msg("premiumStatusFree")
+        : msg("premiumStatusExpired");
+
+  return `
+    <div class="premium-panel" aria-label="${escapeHtml(msg("premiumPanelLabel"))}">
+      <div class="premium-status">${escapeHtml(statusMessage)}</div>
+      <div class="premium-actions">
+        ${
+          status.trialAvailable && !premiumState.premiumUnlocked
+            ? `<button id="start-premium-trial" type="button">${escapeHtml(msg("startTrialButton"))}</button>`
+            : ""
+        }
+        <a class="premium-checkout" href="${escapeHtml(stripeCheckoutUrl)}" target="_blank" rel="noreferrer">
+          ${escapeHtml(msg("stripeCheckoutButton"))}
+        </a>
+        ${
+          !premiumState.premiumUnlocked
+            ? `<button id="unlock-premium" type="button">${escapeHtml(msg("unlockPremiumButton"))}</button>`
+            : ""
+        }
+      </div>
+    </div>
+  `;
+}
+
 function renderCards(routine: Routine): string {
   const checkedCardIds = getRoutineCheckedCardIds(state, routine.id);
   const nextCheckableCardId = getNextCheckableCardId(state, routine.id);
   const isParentMode = modeState.mode === "parent";
+  const cardCustomizationEnabled = canCustomizeCards(premiumState, getNowIso());
 
   return routine.cards
     .map((card, index) => {
@@ -190,7 +247,7 @@ function renderCards(routine: Routine): string {
             ${checked ? "✓" : ""}
           </button>
           ${
-            isParentMode
+            isParentMode && cardCustomizationEnabled
               ? `
                 <input class="card-emoji-input" data-card-emoji="${escapeHtml(card.id)}" value="${escapeHtml(card.emoji)}" aria-label="${escapeHtml(msg("cardEmojiLabel", card.label))}">
                 <input class="card-label-input" data-card-label="${escapeHtml(card.id)}" value="${escapeHtml(card.label)}" aria-label="${escapeHtml(msg("cardWordLabel", card.label))}">
@@ -216,6 +273,9 @@ function render(): void {
   const selectedRoutine = getSelectedRoutine(state);
   const selectedRoutineComplete = isRoutineComplete(state, selectedRoutine.id);
   const isParentMode = modeState.mode === "parent";
+  const nowIso = getNowIso();
+  const canAddRoutine = canCreateRoutine(state, premiumState, nowIso);
+  const cardCustomizationEnabled = canCustomizeCards(premiumState, nowIso);
   document.title = msg("extName");
   if (appTitle) {
     appTitle.textContent = msg("extName");
@@ -255,6 +315,40 @@ function render(): void {
         display: grid;
         gap: 8px;
         padding: 8px 10px;
+      }
+
+      .premium-panel {
+        border: 1px solid #d9d9d9;
+        border-radius: 8px;
+        display: grid;
+        gap: 8px;
+        padding: 8px 10px;
+      }
+
+      .premium-status {
+        color: #333;
+        font-size: 12px;
+        font-weight: 800;
+      }
+
+      .premium-actions {
+        display: grid;
+        gap: 6px;
+        grid-template-columns: repeat(3, 1fr);
+      }
+
+      .premium-actions a,
+      .premium-actions button {
+        border: 1px solid #b8b8b8;
+        border-radius: 8px;
+        background: #fff;
+        color: #222;
+        font: inherit;
+        font-size: 12px;
+        font-weight: 700;
+        padding: 8px 6px;
+        text-align: center;
+        text-decoration: none;
       }
 
       .mode-status {
@@ -459,9 +553,20 @@ function render(): void {
         padding: 10px 12px;
         text-align: center;
       }
+
+      .premium-gate-note {
+        border: 1px solid #d8b63d;
+        border-radius: 8px;
+        background: #fffbe6;
+        color: #3f3200;
+        font-size: 12px;
+        font-weight: 700;
+        padding: 8px 10px;
+      }
     </style>
     <section class="routine-shell" aria-label="${escapeHtml(msg("extName"))}">
       ${renderModePanel()}
+      ${renderPremiumPanel()}
       <div class="routine-select">
         <label for="routine-select">${escapeHtml(msg("routineSelectLabel"))}</label>
         <select id="routine-select">
@@ -478,14 +583,15 @@ function render(): void {
               </div>
               <div class="routine-editor-row">
                 <input id="new-routine-name" placeholder="${escapeHtml(msg("newRoutinePlaceholder"))}" aria-label="${escapeHtml(msg("newRoutineNameLabel"))}">
-                <button id="add-routine" type="button">${escapeHtml(msg("addButton"))}</button>
+                <button id="add-routine" type="button" ${canAddRoutine ? "" : "disabled"}>${escapeHtml(msg("addButton"))}</button>
               </div>
               <div class="routine-editor-row">
                 <select id="preset-routine" aria-label="${escapeHtml(msg("presetLabel"))}">
                   ${renderPresetOptions()}
                 </select>
-                <button id="add-preset-routine" type="button">${escapeHtml(msg("addPresetButton"))}</button>
+                <button id="add-preset-routine" type="button" ${canAddRoutine ? "" : "disabled"}>${escapeHtml(msg("addPresetButton"))}</button>
               </div>
+              ${canAddRoutine ? "" : `<div class="premium-gate-note">${escapeHtml(msg("routineLimitNote"))}</div>`}
               <button id="delete-routine" type="button" ${state.routines.length <= 1 ? "disabled" : ""}>
                 ${escapeHtml(msg("deleteButton"))}
               </button>
@@ -502,7 +608,12 @@ function render(): void {
           : ""
       }
       ${
-        isParentMode
+        isParentMode && !cardCustomizationEnabled
+          ? `<div class="premium-gate-note">${escapeHtml(msg("cardCustomizationNote"))}</div>`
+          : ""
+      }
+      ${
+        isParentMode && cardCustomizationEnabled
           ? `
             <div class="card-editor-row" aria-label="${escapeHtml(msg("addCardLabel"))}">
               <input id="new-card-emoji" maxlength="4" placeholder="😀" aria-label="${escapeHtml(msg("newCardEmojiLabel"))}">
@@ -532,6 +643,16 @@ function render(): void {
     await updateModeState(unlockParentMode(modeState, unlockParentPin?.value ?? ""));
   });
 
+  const startPremiumTrialButton = root.querySelector<HTMLButtonElement>("#start-premium-trial");
+  startPremiumTrialButton?.addEventListener("click", async () => {
+    await updatePremiumState(startPremiumTrial(premiumState, getNowIso()));
+  });
+
+  const unlockPremiumButton = root.querySelector<HTMLButtonElement>("#unlock-premium");
+  unlockPremiumButton?.addEventListener("click", async () => {
+    await updatePremiumState(unlockPremium(premiumState));
+  });
+
   const routineSelect = root.querySelector<HTMLSelectElement>("#routine-select");
   routineSelect?.addEventListener("change", async () => {
     await updateState(selectRoutine(state, routineSelect.value));
@@ -546,6 +667,10 @@ function render(): void {
   const newRoutineName = root.querySelector<HTMLInputElement>("#new-routine-name");
   const addButton = root.querySelector<HTMLButtonElement>("#add-routine");
   addButton?.addEventListener("click", async () => {
+    if (!canCreateRoutine(state, premiumState, getNowIso())) {
+      return;
+    }
+
     await updateState(
       createRoutine(state, {
         id: createRoutineId(),
@@ -562,6 +687,10 @@ function render(): void {
   const presetRoutine = root.querySelector<HTMLSelectElement>("#preset-routine");
   const addPresetButton = root.querySelector<HTMLButtonElement>("#add-preset-routine");
   addPresetButton?.addEventListener("click", async () => {
+    if (!canCreateRoutine(state, premiumState, getNowIso())) {
+      return;
+    }
+
     const preset = routinePresets.find((item) => item.id === presetRoutine?.value);
     if (!preset) {
       return;
@@ -582,6 +711,10 @@ function render(): void {
   const newCardLabel = root.querySelector<HTMLInputElement>("#new-card-label");
   const addCardButton = root.querySelector<HTMLButtonElement>("#add-card");
   addCardButton?.addEventListener("click", async () => {
+    if (!canCustomizeCards(premiumState, getNowIso())) {
+      return;
+    }
+
     await updateState(
       createRoutineCard(state, state.selectedRoutineId, {
         id: createCardId(),
@@ -600,6 +733,10 @@ function render(): void {
 
       const emojiInput = findInputByData("cardEmoji", cardId);
       const labelInput = findInputByData("cardLabel", cardId);
+      if (!canCustomizeCards(premiumState, getNowIso())) {
+        return;
+      }
+
       await updateState(
         updateRoutineCard(state, state.selectedRoutineId, cardId, {
           emoji: emojiInput?.value ?? "",
@@ -622,6 +759,10 @@ function render(): void {
     button.addEventListener("click", async () => {
       const cardId = button.dataset.cardUp;
       if (cardId) {
+        if (!canCustomizeCards(premiumState, getNowIso())) {
+          return;
+        }
+
         await updateState(moveRoutineCard(state, state.selectedRoutineId, cardId, "up"));
       }
     });
@@ -631,6 +772,10 @@ function render(): void {
     button.addEventListener("click", async () => {
       const cardId = button.dataset.cardDown;
       if (cardId) {
+        if (!canCustomizeCards(premiumState, getNowIso())) {
+          return;
+        }
+
         await updateState(moveRoutineCard(state, state.selectedRoutineId, cardId, "down"));
       }
     });
@@ -640,6 +785,10 @@ function render(): void {
     button.addEventListener("click", async () => {
       const cardId = button.dataset.cardDelete;
       if (cardId) {
+        if (!canCustomizeCards(premiumState, getNowIso())) {
+          return;
+        }
+
         await updateState(deleteRoutineCard(state, state.selectedRoutineId, cardId));
       }
     });
@@ -647,15 +796,18 @@ function render(): void {
 }
 
 async function init(): Promise<void> {
-  const [savedRoutineState, savedModeState] = await Promise.all([
+  const [savedRoutineState, savedModeState, savedPremiumState] = await Promise.all([
     store.get<unknown>(routineStripStateKey),
     store.get<unknown>(modeStateKey),
+    store.get<unknown>(premiumStateKey),
   ]);
-  const restoredState = restoreAppState(savedRoutineState, savedModeState, getTodayKey());
+  const restoredState = restoreAppState(savedRoutineState, savedModeState, savedPremiumState, getTodayKey());
   state = savedRoutineState === null ? localizeInitialState(restoredState.routineState) : restoredState.routineState;
   modeState = restoredState.modeState;
+  premiumState = restoredState.premiumState;
   await store.set(routineStripStateKey, state);
   await store.set(modeStateKey, modeState);
+  await store.set(premiumStateKey, premiumState);
   render();
 }
 
