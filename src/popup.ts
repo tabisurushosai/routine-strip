@@ -1,10 +1,12 @@
 import {
   getSelectedRoutine,
-  initialRoutineStripState,
+  normalizeRoutineStripState,
+  routineStripStateKey,
   selectRoutine,
   type Routine,
   type RoutineStripState,
 } from "./core/routines";
+import { store } from "./storage";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 
@@ -13,7 +15,7 @@ if (!app) {
 }
 
 const root = app;
-let state: RoutineStripState = initialRoutineStripState;
+let state: RoutineStripState = normalizeRoutineStripState(null);
 
 function renderRoutineOptions(routines: Routine[], selectedRoutineId: string): string {
   return routines
@@ -127,10 +129,18 @@ function render(): void {
   `;
 
   const routineSelect = root.querySelector<HTMLSelectElement>("#routine-select");
-  routineSelect?.addEventListener("change", () => {
+  routineSelect?.addEventListener("change", async () => {
     state = selectRoutine(state, routineSelect.value);
+    await store.set(routineStripStateKey, state);
     render();
   });
 }
 
-render();
+async function init(): Promise<void> {
+  const savedState = await store.get<unknown>(routineStripStateKey);
+  state = normalizeRoutineStripState(savedState);
+  await store.set(routineStripStateKey, state);
+  render();
+}
+
+void init();
