@@ -1,6 +1,9 @@
 import {
+  createRoutine,
+  deleteRoutine,
   getSelectedRoutine,
   normalizeRoutineStripState,
+  renameRoutine,
   routineStripStateKey,
   selectRoutine,
   type Routine,
@@ -17,11 +20,34 @@ if (!app) {
 const root = app;
 let state: RoutineStripState = normalizeRoutineStripState(null);
 
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (char) => {
+    const entities: Record<string, string> = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    };
+    return entities[char];
+  });
+}
+
+function createRoutineId(): string {
+  return `routine-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+async function updateState(nextState: RoutineStripState): Promise<void> {
+  state = nextState;
+  await store.set(routineStripStateKey, state);
+  render();
+}
+
 function renderRoutineOptions(routines: Routine[], selectedRoutineId: string): string {
   return routines
     .map((routine) => {
       const selected = routine.id === selectedRoutineId ? "selected" : "";
-      return `<option value="${routine.id}" ${selected}>${routine.name}</option>`;
+      return `<option value="${escapeHtml(routine.id)}" ${selected}>${escapeHtml(routine.name)}</option>`;
     })
     .join("");
 }
@@ -32,8 +58,8 @@ function renderCards(routine: Routine): string {
       (card, index) => `
         <li class="routine-card">
           <span class="card-order">${index + 1}</span>
-          <span class="card-emoji" aria-hidden="true">${card.emoji}</span>
-          <span class="card-label">${card.label}</span>
+          <span class="card-emoji" aria-hidden="true">${escapeHtml(card.emoji)}</span>
+          <span class="card-label">${escapeHtml(card.label)}</span>
         </li>
       `,
     )
@@ -69,6 +95,40 @@ function render(): void {
         color: #222;
         font: inherit;
         padding: 8px 10px;
+      }
+
+      .routine-editor {
+        display: grid;
+        gap: 8px;
+      }
+
+      .routine-editor-row {
+        display: grid;
+        gap: 6px;
+        grid-template-columns: 1fr auto;
+      }
+
+      .routine-editor input {
+        border: 1px solid #c8c8c8;
+        border-radius: 8px;
+        color: #222;
+        font: inherit;
+        min-width: 0;
+        padding: 8px 10px;
+      }
+
+      .routine-editor button {
+        border: 1px solid #b8b8b8;
+        border-radius: 8px;
+        background: #fff;
+        color: #222;
+        font: inherit;
+        font-weight: 700;
+        padding: 8px 10px;
+      }
+
+      .routine-editor button:disabled {
+        color: #999;
       }
 
       .routine-list {
@@ -122,6 +182,19 @@ function render(): void {
           ${renderRoutineOptions(state.routines, state.selectedRoutineId)}
         </select>
       </div>
+      <div class="routine-editor" aria-label="ルーティン編集">
+        <div class="routine-editor-row">
+          <input id="routine-name" value="${escapeHtml(selectedRoutine.name)}" aria-label="ルーティン名">
+          <button id="rename-routine" type="button">変更</button>
+        </div>
+        <div class="routine-editor-row">
+          <input id="new-routine-name" placeholder="新しいルーティン" aria-label="新しいルーティン名">
+          <button id="add-routine" type="button">追加</button>
+        </div>
+        <button id="delete-routine" type="button" ${state.routines.length <= 1 ? "disabled" : ""}>
+          削除
+        </button>
+      </div>
       <ol class="routine-list">
         ${renderCards(selectedRoutine)}
       </ol>
@@ -130,9 +203,29 @@ function render(): void {
 
   const routineSelect = root.querySelector<HTMLSelectElement>("#routine-select");
   routineSelect?.addEventListener("change", async () => {
-    state = selectRoutine(state, routineSelect.value);
-    await store.set(routineStripStateKey, state);
-    render();
+    await updateState(selectRoutine(state, routineSelect.value));
+  });
+
+  const routineName = root.querySelector<HTMLInputElement>("#routine-name");
+  const renameButton = root.querySelector<HTMLButtonElement>("#rename-routine");
+  renameButton?.addEventListener("click", async () => {
+    await updateState(renameRoutine(state, state.selectedRoutineId, routineName?.value ?? ""));
+  });
+
+  const newRoutineName = root.querySelector<HTMLInputElement>("#new-routine-name");
+  const addButton = root.querySelector<HTMLButtonElement>("#add-routine");
+  addButton?.addEventListener("click", async () => {
+    await updateState(
+      createRoutine(state, {
+        id: createRoutineId(),
+        name: newRoutineName?.value ?? "",
+      }),
+    );
+  });
+
+  const deleteButton = root.querySelector<HTMLButtonElement>("#delete-routine");
+  deleteButton?.addEventListener("click", async () => {
+    await updateState(deleteRoutine(state, state.selectedRoutineId));
   });
 }
 

@@ -122,6 +122,63 @@ export function selectRoutine(
   };
 }
 
+export function createRoutine(
+  state: RoutineStripState,
+  routine: Pick<Routine, "id" | "name">,
+): RoutineStripState {
+  const name = routine.name.trim();
+
+  if (!routine.id || !name || state.routines.some((item) => item.id === routine.id)) {
+    return state;
+  }
+
+  return {
+    routines: [
+      ...state.routines,
+      {
+        id: routine.id,
+        name,
+        cards: [],
+      },
+    ],
+    selectedRoutineId: routine.id,
+  };
+}
+
+export function renameRoutine(
+  state: RoutineStripState,
+  routineId: string,
+  name: string,
+): RoutineStripState {
+  const nextName = name.trim();
+
+  if (!nextName || !state.routines.some((routine) => routine.id === routineId)) {
+    return state;
+  }
+
+  return {
+    ...state,
+    routines: state.routines.map((routine) =>
+      routine.id === routineId ? { ...routine, name: nextName } : routine,
+    ),
+  };
+}
+
+export function deleteRoutine(state: RoutineStripState, routineId: string): RoutineStripState {
+  if (state.routines.length <= 1 || !state.routines.some((routine) => routine.id === routineId)) {
+    return state;
+  }
+
+  const routines = state.routines.filter((routine) => routine.id !== routineId);
+  const selectedRoutineId =
+    state.selectedRoutineId === routineId ? routines[0].id : state.selectedRoutineId;
+
+  return {
+    routines,
+    selectedRoutineId,
+  };
+}
+
 export function getSelectedRoutine(state: RoutineStripState): Routine {
   return (
     state.routines.find((routine) => routine.id === state.selectedRoutineId) ??
