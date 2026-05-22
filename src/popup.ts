@@ -3,12 +3,16 @@ import {
   createRoutineCard,
   deleteRoutineCard,
   deleteRoutine,
+  getNextCheckableCardId,
+  getRoutineCheckedCardIds,
   getSelectedRoutine,
+  isRoutineComplete,
   moveRoutineCard,
   normalizeRoutineStripState,
   renameRoutine,
   routineStripStateKey,
   selectRoutine,
+  toggleRoutineCardCheck,
   updateRoutineCard,
   type Routine,
   type RoutineStripState,
@@ -66,11 +70,26 @@ function renderRoutineOptions(routines: Routine[], selectedRoutineId: string): s
 }
 
 function renderCards(routine: Routine): string {
+  const checkedCardIds = getRoutineCheckedCardIds(state, routine.id);
+  const nextCheckableCardId = getNextCheckableCardId(state, routine.id);
+
   return routine.cards
-    .map(
-      (card, index) => `
-        <li class="routine-card">
+    .map((card, index) => {
+      const checked = checkedCardIds.includes(card.id);
+      const canCheck = checked || card.id === nextCheckableCardId;
+
+      return `
+        <li class="routine-card ${checked ? "routine-card-checked" : ""}">
           <span class="card-order">${index + 1}</span>
+          <button
+            type="button"
+            class="card-check"
+            data-card-check="${escapeHtml(card.id)}"
+            aria-label="${escapeHtml(card.label)}を${checked ? "未完了に戻す" : "完了にする"}"
+            ${canCheck ? "" : "disabled"}
+          >
+            ${checked ? "✓" : ""}
+          </button>
           <input class="card-emoji-input" data-card-emoji="${escapeHtml(card.id)}" value="${escapeHtml(card.emoji)}" aria-label="${escapeHtml(card.label)}の絵文字">
           <input class="card-label-input" data-card-label="${escapeHtml(card.id)}" value="${escapeHtml(card.label)}" aria-label="${escapeHtml(card.label)}のことば">
           <div class="card-actions">
@@ -80,13 +99,14 @@ function renderCards(routine: Routine): string {
             <button type="button" data-card-delete="${escapeHtml(card.id)}">削除</button>
           </div>
         </li>
-      `,
-    )
+      `;
+    })
     .join("");
 }
 
 function render(): void {
   const selectedRoutine = getSelectedRoutine(state);
+  const selectedRoutineComplete = isRoutineComplete(state, selectedRoutine.id);
 
   root.innerHTML = `
     <style>
@@ -169,9 +189,14 @@ function render(): void {
         border-radius: 8px;
         display: grid;
         gap: 8px;
-        grid-template-columns: 28px 48px 1fr;
+        grid-template-columns: 28px 36px 48px 1fr;
         min-height: 80px;
         padding: 8px 10px;
+      }
+
+      .routine-card-checked {
+        background: #f3fbf5;
+        border-color: #78c68a;
       }
 
       .card-order {
@@ -202,10 +227,38 @@ function render(): void {
         text-align: center;
       }
 
+      .card-check {
+        align-items: center;
+        background: #fff;
+        border: 2px solid #9c9c9c;
+        border-radius: 999px;
+        color: #1f7a35;
+        display: inline-flex;
+        font: inherit;
+        font-size: 18px;
+        font-weight: 900;
+        height: 32px;
+        justify-content: center;
+        line-height: 1;
+        padding: 0;
+        width: 32px;
+      }
+
+      .card-check:disabled {
+        background: #f3f3f3;
+        border-color: #d0d0d0;
+        color: #aaa;
+      }
+
+      .routine-card-checked .card-check {
+        background: #dff5e4;
+        border-color: #43a45b;
+      }
+
       .card-actions {
         display: grid;
         gap: 6px;
-        grid-column: 2 / 4;
+        grid-column: 3 / 5;
         grid-template-columns: repeat(4, 1fr);
       }
 
@@ -223,6 +276,16 @@ function render(): void {
 
       .card-actions button:disabled {
         color: #999;
+      }
+
+      .routine-complete {
+        background: #fff7d1;
+        border: 1px solid #d8b63d;
+        border-radius: 8px;
+        color: #3f3200;
+        font-weight: 800;
+        padding: 10px 12px;
+        text-align: center;
       }
     </style>
     <section class="routine-shell" aria-label="やることストリップ">
@@ -248,6 +311,11 @@ function render(): void {
       <ol class="routine-list">
         ${renderCards(selectedRoutine)}
       </ol>
+      ${
+        selectedRoutineComplete
+          ? '<div class="routine-complete" role="status" aria-live="polite">ぜんぶできた！</div>'
+          : ""
+      }
       <div class="card-editor-row" aria-label="カード追加">
         <input id="new-card-emoji" maxlength="4" placeholder="😀" aria-label="新しいカードの絵文字">
         <input id="new-card-label" placeholder="ことば" aria-label="新しいカードのことば">
@@ -311,6 +379,15 @@ function render(): void {
           label: labelInput?.value ?? "",
         }),
       );
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-card-check]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const cardId = button.dataset.cardCheck;
+      if (cardId) {
+        await updateState(toggleRoutineCardCheck(state, state.selectedRoutineId, cardId));
+      }
     });
   });
 

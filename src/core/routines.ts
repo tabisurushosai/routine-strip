@@ -13,12 +13,14 @@ export interface Routine {
 export interface RoutineStripState {
   routines: Routine[];
   selectedRoutineId: string;
+  checkedCardIdsByRoutine: Record<string, string[]>;
 }
 
 export const routineStripStateKey = "routineStripState";
 
 export const initialRoutineStripState: RoutineStripState = {
   selectedRoutineId: "morning",
+  checkedCardIdsByRoutine: {},
   routines: [
     {
       id: "morning",
@@ -42,8 +44,15 @@ export const initialRoutineStripState: RoutineStripState = {
 };
 
 function cloneRoutineStripState(state: RoutineStripState): RoutineStripState {
+  const routineIds = new Set(state.routines.map((routine) => routine.id));
+
   return {
     selectedRoutineId: state.selectedRoutineId,
+    checkedCardIdsByRoutine: Object.fromEntries(
+      Object.entries(state.checkedCardIdsByRoutine)
+        .filter(([routineId]) => routineIds.has(routineId))
+        .map(([routineId, cardIds]) => [routineId, [...cardIds]]),
+    ),
     routines: state.routines.map((routine) => ({
       id: routine.id,
       name: routine.name,
@@ -99,11 +108,50 @@ export function normalizeRoutineStripState(value: unknown): RoutineStripState {
     state.routines.some((routine) => routine.id === state.selectedRoutineId)
       ? state.selectedRoutineId
       : state.routines[0].id;
+  const checkedCardIdsByRoutine = normalizeCheckedCardIdsByRoutine(
+    state.checkedCardIdsByRoutine,
+    state.routines,
+  );
 
   return cloneRoutineStripState({
     routines: state.routines,
     selectedRoutineId,
+    checkedCardIdsByRoutine,
   });
+}
+
+function normalizeCheckedCardIdsByRoutine(
+  value: unknown,
+  routines: Routine[],
+): Record<string, string[]> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return {};
+  }
+
+  const source = value as Record<string, unknown>;
+  const checkedCardIdsByRoutine: Record<string, string[]> = {};
+
+  routines.forEach((routine) => {
+    const checkedCardIds = source[routine.id];
+    if (!Array.isArray(checkedCardIds)) {
+      return;
+    }
+
+    const cardIds = routine.cards.map((card) => card.id);
+    const checkedCardIdsInOrder: string[] = [];
+
+    cardIds.forEach((cardId) => {
+      if (checkedCardIds.includes(cardId)) {
+        checkedCardIdsInOrder.push(cardId);
+      }
+    });
+
+    if (checkedCardIdsInOrder.length > 0) {
+      checkedCardIdsByRoutine[routine.id] = checkedCardIdsInOrder;
+    }
+  });
+
+  return checkedCardIdsByRoutine;
 }
 
 export function selectRoutine(
@@ -142,6 +190,7 @@ export function createRoutine(
       },
     ],
     selectedRoutineId: routine.id,
+    checkedCardIdsByRoutine: state.checkedCardIdsByRoutine,
   };
 }
 
@@ -176,6 +225,9 @@ export function deleteRoutine(state: RoutineStripState, routineId: string): Rout
   return {
     routines,
     selectedRoutineId,
+    checkedCardIdsByRoutine: Object.fromEntries(
+      Object.entries(state.checkedCardIdsByRoutine).filter(([id]) => id !== routineId),
+    ),
   };
 }
 
@@ -250,6 +302,10 @@ export function deleteRoutineCard(
 ): RoutineStripState {
   return {
     ...state,
+    checkedCardIdsByRoutine: {
+      ...state.checkedCardIdsByRoutine,
+      [routineId]: (state.checkedCardIdsByRoutine[routineId] ?? []).filter((id) => id !== cardId),
+    },
     routines: state.routines.map((routine) =>
       routine.id === routineId
         ? { ...routine, cards: routine.cards.filter((card) => card.id !== cardId) }
@@ -292,4 +348,69 @@ export function getSelectedRoutine(state: RoutineStripState): Routine {
     state.routines.find((routine) => routine.id === state.selectedRoutineId) ??
     initialRoutineStripState.routines[0]
   );
+}
+
+export function getRoutineCheckedCardIds(state: RoutineStripState, routineId: string): string[] {
+  const routine = state.routines.find((item) => item.id === routineId);
+  if (!routine) {
+    return [];
+  }
+
+  const checkedCardIds = state.checkedCardIdsByRoutine[routineId] ?? [];
+  return routine.cards
+    .map((card) => card.id)
+    .filter((cardId) => checkedCardIds.includes(cardId));
+}
+
+export function getNextCheckableCardId(state: RoutineStripState, routineId: string): string | null {
+  const routine = state.routines.find((item) => item.id === routineId);
+  if (!routine) {
+    return null;
+  }
+
+  const checkedCardIds = getRoutineCheckedCardIds(state, routineId);
+  return routine.cards[checkedCardIds.length]?.id ?? null;
+}
+
+export function isRoutineComplete(state: RoutineStripState, routineId: string): boolean {
+  const routine = state.routines.find((item) => item.id === routineId);
+  return Boolean(
+    routine && routine.cards.length > 0 && getRoutineCheckedCardIds(state, routineId).length === routine.cards.length,
+  );
+}
+
+export function toggleRoutineCardCheck(
+  state: RoutineStripState,
+  routineId: string,
+  cardId: string,
+): RoutineStripState {
+  const routine = state.routines.find((item) => item.id === routineId);
+  if (!routine || !routine.cards.some((card) => card.id === cardId)) {
+    return state;
+  }
+
+  const checkedCardIds = getRoutineCheckedCardIds(state, routineId);
+  const checkedIndex = checkedCardIds.indexOf(cardId);
+
+  if (checkedIndex >= 0) {
+    return {
+      ...state,
+      checkedCardIdsByRoutine: {
+        ...state.checkedCardIdsByRoutine,
+        [routineId]: checkedCardIds.slice(0, checkedIndex),
+      },
+    };
+  }
+
+  if (getNextCheckableCardId(state, routineId) !== cardId) {
+    return state;
+  }
+
+  return {
+    ...state,
+    checkedCardIdsByRoutine: {
+      ...state.checkedCardIdsByRoutine,
+      [routineId]: [...checkedCardIds, cardId],
+    },
+  };
 }

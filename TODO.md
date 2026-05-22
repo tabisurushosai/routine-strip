@@ -3,7 +3,7 @@
 - [x] T1B: 保存は src/storage.ts の store(get/set/remove)経由に統一し、状態・ロジックは src/core/ に chrome.*/DOM 非依存で分離する(将来PWA移植のため)
 - [x] T002: ルーティンのCRUD(あさ/よる等)を chrome.storage.local に保存・読込
 - [x] T003: ルーティン内カードのCRUD(絵文字/ことば)+並べ替え
-- [ ] T004: 上から順にチェック→全完了で演出
+- [x] T004: 上から順にチェック→全完了で演出
 - [ ] T005: チェックは当日リセット(順番定義は保持)、プリセット内蔵
 - [ ] T006: 保護者/子供モード切替を簡易PIN(storage.local)で実装
 - [ ] T007: 起動時に storage.local から全状態を復元
